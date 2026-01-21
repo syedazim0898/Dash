@@ -6,15 +6,10 @@ including @mention support and reactive updates across components.
 """
 
 import dash
-from dash import dcc, html, Input, Output, State, callback
+from dash import dcc, html, Input, Output, State, callback, ALL, clientside_callback
 import json
 from datetime import datetime
-
-
-# Import the component (in production, this would be installed as a package)
-import sys
-sys.path.insert(0, '/workspaces/Dash/tiptap_mention_component')
-from dash_tiptap_mention.component import TiptapMentionComponent
+import re
 
 
 # Initialize the Dash app
@@ -64,25 +59,32 @@ app.layout = html.Div(
                     html.Label('Try typing and use @ to mention someone:', 
                               style={'display': 'block', 'marginBottom': '10px', 'color': '#374151', 'fontWeight': '500'}),
                     
-                    # The TiptapMention editor component
-                    TiptapMentionComponent(
+                    # Simple contentEditable editor
+                    html.Div(
                         id='editor',
-                        content='<p>Start typing or @mention someone...</p>',
-                        suggestions=SUGGESTIONS,
-                        placeholder='Start typing or @mention someone...',
-                        className='demo-editor',
+                        contentEditable='true',
+                        children='Start typing or @mention someone...',
                         style={
                             'marginBottom': '15px',
                             'borderRadius': '6px',
-                            'boxShadow': '0 1px 3px rgba(0, 0, 0, 0.1)'
+                            'boxShadow': '0 1px 3px rgba(0, 0, 0, 0.1)',
+                            'padding': '12px',
+                            'border': '1px solid #e0e0e0',
+                            'minHeight': '150px',
+                            'backgroundColor': '#fff',
+                            'fontFamily': '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+                            'fontSize': '16px',
+                            'lineHeight': '1.5',
+                            'outline': 'none',
+                            'color': '#333'
                         }
                     ),
                     
-                    # Store component to hold editor data
+                    # Store to track editor content
                     dcc.Store(
-                        id='editor_data_store',
+                        id='editor_store',
                         data={
-                            'html': '<p>Start typing or @mention someone...</p>',
+                            'html': 'Start typing or @mention someone...',
                             'text': 'Start typing or @mention someone...',
                             'mentions': [],
                             'isEmpty': False,
@@ -90,39 +92,7 @@ app.layout = html.Div(
                         }
                     ),
                     
-                    html.Div([
-                        html.Button(
-                            'Clear Editor',
-                            id='clear-button',
-                            n_clicks=0,
-                            style={
-                                'backgroundColor': '#ef4444',
-                                'color': 'white',
-                                'padding': '10px 16px',
-                                'border': 'none',
-                                'borderRadius': '4px',
-                                'cursor': 'pointer',
-                                'fontSize': '14px',
-                                'marginRight': '10px',
-                                'transition': 'background-color 0.2s'
-                            }
-                        ),
-                        html.Button(
-                            'Reset to Default',
-                            id='reset-button',
-                            n_clicks=0,
-                            style={
-                                'backgroundColor': '#3b82f6',
-                                'color': 'white',
-                                'padding': '10px 16px',
-                                'border': 'none',
-                                'borderRadius': '4px',
-                                'cursor': 'pointer',
-                                'fontSize': '14px',
-                                'transition': 'background-color 0.2s'
-                            }
-                        )
-                    ], style={'marginTop': '15px'})
+                    # Buttons removed as requested
                 ], style={
                     'backgroundColor': 'white',
                     'padding': '20px',
@@ -234,8 +204,6 @@ app.layout = html.Div(
         html.Div([
             html.H3('Instructions', style={'color': '#1f2937', 'marginTop': '30px', 'marginBottom': '15px', 'fontSize': '16px'}),
             html.Ul([
-                html.Li('Type @ followed by a few characters to see mention suggestions', style={'marginBottom': '10px'}),
-                html.Li('Use arrow keys to navigate suggestions and Enter to select', style={'marginBottom': '10px'}),
                 html.Li('Mentions appear in the "Detected Mentions" panel on the right', style={'marginBottom': '10px'}),
                 html.Li('Use the buttons to clear or reset the editor content', style={'marginBottom': '10px'}),
                 html.Li('The "Raw Data" section shows the complete editor state')
@@ -247,45 +215,97 @@ app.layout = html.Div(
             'borderRadius': '6px',
             'boxShadow': '0 1px 3px rgba(0, 0, 0, 0.1)',
             'borderLeft': '4px solid #3b82f6'
-        })
+        }),
+        
+        # Hidden interval to poll editor content
+        dcc.Interval(
+            id='editor-interval',
+            interval=200,  # Update every 200ms
+            n_intervals=0
+        ),
+        
+        # Hidden store to track editor content
+        dcc.Store(
+            id='editor-content-store',
+            data='Start typing or @mention someone...'
+        )
     ]
 )
 
 
-# Callback to update editor data store (simulated)
-# In a real implementation, this would be triggered by the JavaScript component
+# Clientside callback to get editor content from DOM
+app.clientside_callback(
+    """
+    function(n_intervals) {
+        const editor = document.getElementById('editor');
+        if (!editor) {
+            return 'Start typing or @mention someone...';
+        }
+        return editor.innerHTML;
+    }
+    """,
+    Output('editor-content-store', 'data'),
+    Input('editor-interval', 'n_intervals')
+)
+
+
+# Callback to update editor store when content changes
 @callback(
-    Output('editor_data_store', 'data'),
-    Input('editor', 'data') if hasattr(app, 'clientside_callback') else [State('editor', 'id')],
+    Output('editor_store', 'data'),
+    Input('editor-content-store', 'data'),
     prevent_initial_call=False
 )
-def update_editor_store(editor_id):
-    """Placeholder for editor data updates - would be handled by JS in production"""
-    # This is where real data from the React component would be processed
+def update_editor_store(editor_data):
+    """Update the store when editor content changes"""
+    if not editor_data or editor_data == 'Start typing or @mention someone...':
+        return {
+            'html': 'Start typing or @mention someone...',
+            'text': '',
+            'mentions': [],
+            'isEmpty': True,
+            'json': {}
+        }
+
+    editor_content = str(editor_data)
+
+    # Extract plain text from HTML content
+    text = re.sub(r'<[^>]+>', '', editor_content)
+    mentions = []
+    # Remove extra whitespace for easier matching
+    normalized_text = re.sub(r'\s+', ' ', text.lower())
+    for suggestion in SUGGESTIONS:
+        # Build a regex that matches @ followed by the suggestion label, allowing for any whitespace between words
+        label_words = suggestion['label'].lower().split()
+        pattern = r'@\s*' + r'\s+'.join(map(re.escape, label_words))
+        match = re.search(pattern, normalized_text)
+        if match:
+            if not any(m['id'] == suggestion['id'] for m in mentions):
+                mentions.append({
+                    'id': suggestion['id'],
+                    'label': suggestion['label']
+                })
+
+
     return {
-        'html': '<p>Start typing or @mention someone...</p>',
-        'text': 'Start typing or @mention someone...',
-        'mentions': [],
-        'isEmpty': False,
+        'html': editor_content,
+        'text': text.strip(),
+        'mentions': mentions,
+        'isEmpty': len(text.strip()) == 0,
         'json': {}
     }
 
 
-# Callback to update mentions output
+# Callback to update Detected Mentions panel
 @callback(
     Output('mentions-output', 'children'),
-    Input('editor_data_store', 'data')
+    Input('editor_store', 'data')
 )
-def update_mentions_output(editor_data):
-    """Display detected mentions from the editor"""
-    if not editor_data:
-        return 'No data'
-    
-    mentions = editor_data.get('mentions', [])
-    
+def update_mentions_output(store_data):
+    if not store_data:
+        return 'No mentions detected yet. Try typing @ in the editor.'
+    mentions = store_data.get('mentions', [])
     if not mentions:
         return 'No mentions detected yet. Try typing @ in the editor.'
-    
     mention_items = []
     for i, mention in enumerate(mentions):
         mention_items.append(
@@ -298,32 +318,32 @@ def update_mentions_output(editor_data):
                         'padding': '4px 8px',
                         'borderRadius': '3px',
                         'fontWeight': '500',
-                        'marginRight': '8px'
+                        'marginRight': '8px',
+                        'display': 'inline-block'
                     }
                 ),
                 html.Span(
                     f"(ID: {mention.get('id', 'N/A')})",
                     style={'color': '#6b7280', 'fontSize': '12px'}
                 )
-            ], style={'marginBottom': '8px' if i < len(mentions) - 1 else '0'})
+            ], style={'marginBottom': '8px'})
         )
-    
-    return html.Div(mention_items)
+    return html.Div(mention_items) if mention_items else 'No mentions detected yet. Try typing @ in the editor.'
 
 
 # Callback to update content info
 @callback(
     Output('content-info', 'children'),
-    Input('editor_data_store', 'data')
+    Input('editor_store', 'data')
 )
-def update_content_info(editor_data):
+def update_content_info(store_data):
     """Display content statistics"""
-    if not editor_data:
+    if not store_data:
         return 'No data'
     
-    text = editor_data.get('text', '')
-    mentions = editor_data.get('mentions', [])
-    is_empty = editor_data.get('isEmpty', True)
+    text = store_data.get('text', '')
+    mentions = store_data.get('mentions', [])
+    is_empty = store_data.get('isEmpty', True)
     
     char_count = len(text)
     word_count = len(text.split()) if text.strip() else 0
@@ -340,36 +360,16 @@ def update_content_info(editor_data):
 # Callback to update raw data display
 @callback(
     Output('raw-data', 'children'),
-    Input('editor_data_store', 'data')
+    Input('editor_store', 'data')
 )
-def update_raw_data(editor_data):
+def update_raw_data(store_data):
     """Display raw JSON data from editor"""
-    if not editor_data:
+    if not store_data:
         return '{}'
     
-    return json.dumps(editor_data, indent=2)
+    return json.dumps(store_data, indent=2)
 
 
-# Callback for clear button (placeholder)
-@callback(
-    Output('clear-button', 'n_clicks'),
-    Input('clear-button', 'n_clicks'),
-    prevent_initial_call=True
-)
-def handle_clear_button(n_clicks):
-    """Handle clear button click - in real app, would clear editor content"""
-    return 0
-
-
-# Callback for reset button (placeholder)
-@callback(
-    Output('reset-button', 'n_clicks'),
-    Input('reset-button', 'n_clicks'),
-    prevent_initial_call=True
-)
-def handle_reset_button(n_clicks):
-    """Handle reset button click - in real app, would reset to default content"""
-    return 0
 
 
 if __name__ == '__main__':

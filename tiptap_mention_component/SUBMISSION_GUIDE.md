@@ -41,7 +41,7 @@ dash-tiptap-mention-solution/
 
 ### Prerequisites
 - Node.js 14+ and npm
-- Python 3.8+
+- Python 3.12 
 - pip
 
 ### Setup Steps
